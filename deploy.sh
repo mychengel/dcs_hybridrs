@@ -9,6 +9,7 @@ set -e
 REPO_URL="https://github.com/mychengel/dcs_hybridrs.git"
 BRANCH="claude/hybrid-recommendation-system-TuJCW"
 APP_DIR="/opt/dcs_hybridrs"
+VENV_DIR="/opt/dcs_hybridrs/venv"
 SERVICE_NAME="hybridrs"
 PORT=8000
 
@@ -39,10 +40,10 @@ apt-get update -qq
 apt-get install -y -qq git curl
 success "Git terinstall."
 
-# ── 2. Install Python pip ─────────────────────────────────────
-info "Install pip ..."
-apt-get install -y -qq python3-pip python3-venv
-success "pip terinstall."
+# ── 2. Install Python & venv ──────────────────────────────────
+info "Install python3-venv & python3-full ..."
+apt-get install -y -qq python3-venv python3-full
+success "Python tools terinstall."
 
 # ── 3. Clone atau update repo ────────────────────────────────
 if [ -d "$APP_DIR/.git" ]; then
@@ -56,12 +57,21 @@ else
 fi
 success "Repo siap di $APP_DIR."
 
-# ── 4. Install Python dependencies ───────────────────────────
-info "Install PyTorch (CPU-only, ~200MB) ..."
-pip3 install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+# ── 4. Buat virtual environment ───────────────────────────────
+info "Membuat virtual environment di $VENV_DIR ..."
+python3 -m venv "$VENV_DIR"
+source "$VENV_DIR/bin/activate"
+success "Virtual environment aktif."
+
+# ── 5. Install Python dependencies di dalam venv ─────────────
+info "Upgrade pip di venv ..."
+pip install --quiet --upgrade pip
+
+info "Install PyTorch CPU-only (~200MB) ..."
+pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
 
 info "Install dependencies lainnya ..."
-pip3 install --quiet \
+pip install --quiet \
     "fastapi>=0.104.0" \
     "uvicorn[standard]>=0.24.0" \
     "pandas>=2.1.0" \
@@ -69,15 +79,15 @@ pip3 install --quiet \
     "scikit-learn>=1.3.0" \
     "pydantic>=2.5.0" \
     "joblib>=1.3.0"
-success "Semua dependencies terinstall."
+success "Semua dependencies terinstall di venv."
 
-# ── 5. Train model ────────────────────────────────────────────
+# ── 6. Train model ────────────────────────────────────────────
 info "Training model (5-10 menit, harap tunggu) ..."
 cd "$APP_DIR"
-python3 train.py
+"$VENV_DIR/bin/python" train.py
 success "Model selesai di-train, tersimpan di $APP_DIR/models/"
 
-# ── 6. Buat systemd service ───────────────────────────────────
+# ── 7. Buat systemd service (pakai venv) ─────────────────────
 info "Membuat systemd service ..."
 cat > /etc/systemd/system/${SERVICE_NAME}.service << EOF
 [Unit]
@@ -86,7 +96,7 @@ After=network.target
 
 [Service]
 WorkingDirectory=${APP_DIR}
-ExecStart=/usr/bin/python3 -m uvicorn api:app --host 127.0.0.1 --port ${PORT} --workers 1
+ExecStart=${VENV_DIR}/bin/uvicorn api:app --host 127.0.0.1 --port ${PORT} --workers 1
 Restart=always
 RestartSec=5
 User=root
@@ -101,7 +111,7 @@ systemctl enable "$SERVICE_NAME"
 systemctl restart "$SERVICE_NAME"
 sleep 3
 
-# ── 7. Cek apakah API berjalan ───────────────────────────────
+# ── 8. Cek apakah API berjalan ───────────────────────────────
 if curl -sf "http://127.0.0.1:${PORT}/health" > /dev/null; then
     success "API berjalan di http://127.0.0.1:${PORT}"
 else
